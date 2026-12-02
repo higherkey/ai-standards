@@ -36,7 +36,7 @@ Keep the evidence short enough for both required models. The client splits Drex 
 In the December 2 coding suite, Decider v1.2 scored 162/162 across three passes, Drex Max 156/162, and free Decider v1.3 153/162. Direct Celeris scored 232/240 on the broad suite and 135/162 on the deeper suite at about $2 per million deeper cards. It's a cheap routing candidate. Its three equal deeper totals hid answer flips, and it held three of four expected broad-suite completions at the 0.8 threshold. Celeris uses a separate [System One endpoint](https://docs.celeris.ai/decisions) and `CELERIS_API_KEY`.
 
 ## Keeping models current
-- Use the [Bitwright Harness benchmark](https://github.com/higherkey/e1f-harness/tree/main/bench/decision-models) if you have access. Keep coding accuracy, completion false passes, and specialist capability scores separate.
+- Keep project-derived benchmark cases in the owning repo. Report coding accuracy, completion false passes, and specialist capability scores separately.
 - Use the [OpenRouter Decisions catalog](https://openrouter.ai/api/v1/models?output_modalities=decisions) to discover model families that version probes won't find. Verify the specific endpoint with an authenticated typed request.
 - `node <skill-dir>/scripts/check.mjs` probes OpenRouter for each model's current id and its likely next versions (about $0.0001 per run). `NEW` means a newer version is live; `COMING` means listed but not served yet. Exit code 1 means something needs action; 2 means no key and no `--scan`, so nothing ran.
 - Add `--scan <dir>` (repeatable) to list outdated ids in other repos. It reads local files only and works without a key.

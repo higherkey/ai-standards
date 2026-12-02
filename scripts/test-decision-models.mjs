@@ -127,6 +127,21 @@ test('guard hook fails open when models.json is broken', () => {
   assert.doesNotMatch(out.stdout, /permissionDecision/);
 });
 
+test('wide audit rejects blocked and external plan files before sending evidence', () => {
+  const root = join(tmp, 'audit-project');
+  mkdirSync(root);
+  writeFileSync(join(root, '.env.local'), 'fake fixture');
+  writeFileSync(join(tmp, 'external.md'), 'fake fixture');
+  for (const plan of ['.env.local', '../external.md']) {
+    const checks = join(root, 'checks.json');
+    writeFileSync(checks, JSON.stringify({ root, plan, wide_globs: [], claims: [] }));
+    const result = spawnSync(process.execPath, [join(scripts, 'audit.mjs'), '--mode', 'wide', '--checks', checks],
+      { env: envWithoutKey(), encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Plan must be an allowed evidence file in the project/);
+  }
+});
+
 test('decide attaches HTTP status and logs the served snapshot', async (t) => {
   const realFetch = globalThis.fetch, realKey = process.env.OPENROUTER_API_KEY;
   t.after(() => { globalThis.fetch = realFetch; if (realKey === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = realKey; });
