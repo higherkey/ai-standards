@@ -6,7 +6,7 @@
 //   node decide.mjs --models                          (show the model table)
 // --ask adds a yes/no (noul) question; answers print as probabilities of "yes".
 import { readFileSync } from "node:fs";
-import { ALIASES, DEFAULT, MODELS, VERIFIED, decide, noul } from "./sysone.mjs";
+import { ADVISORY, ALIASES, DEFAULT, MODELS, PEER, VERIFIED, decidePanel, noul } from "./sysone.mjs";
 
 const argv = process.argv.slice(2);
 const flag = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
@@ -14,6 +14,7 @@ const all = (n) => argv.flatMap((a, i) => (a === n ? [argv[i + 1]] : []));
 
 if (argv.includes("--models")) {
   console.log(`models.json verified ${VERIFIED}; * = default`);
+  console.log(`required: ${DEFAULT} + ${PEER}; free advisory: ${ADVISORY}`);
   for (const [k, m] of Object.entries(MODELS))
     console.log(`${k === DEFAULT ? "*" : " "}${k.padEnd(9)} ${m.id.padEnd(30)} $${m.price.toFixed(3)}/M  ctx ${String(m.ctx).padEnd(7)} AA ${m.aa ?? "-"}  ${m.note}`);
   console.log(`aliases: ${Object.entries(ALIASES).map(([a, k]) => `${a} -> ${k}`).join(", ") || "none"}`);
@@ -32,5 +33,9 @@ if (state === undefined && !Object.keys(questions).length && !process.stdin.isTT
 if (!Object.keys(questions).length) { console.error("No questions. Use --ask, --questions-file, or pipe JSON {state, questions}."); process.exit(2); }
 
 const model = flag("--model") ?? DEFAULT;
-const r = await decide(model, state, questions, { tag: "cli" });
-console.log(JSON.stringify({ model: r.model, ms: r._latencyMs, tokens: r.usage?.input_tokens, cost: r.usage?.cost, answers: r.answers }, null, 2));
+const panel = await decidePanel(model, state, questions, { tag: "cli" });
+const result = ({ requested, response: r }) => ({ requested, model: r.model, ms: r._latencyMs, tokens: r.usage?.input_tokens, cost: r.usage?.cost, answers: r.answers });
+console.log(JSON.stringify({
+  required: panel.required.map(result),
+  advisory: panel.advisory.response ? result(panel.advisory) : panel.advisory,
+}, null, 2));

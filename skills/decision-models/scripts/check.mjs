@@ -2,7 +2,7 @@
 // Finds new decision-model versions on OpenRouter.
 //   node check.mjs                      probe each model's current id and its likely next versions
 //   node check.mjs --scan <dir> [...]   also list ids in <dir> older than the newest known version
-// OpenRouter has no list endpoint for decision models, so each candidate is a one-question call (~$0.000002):
+// The public models catalog lists candidates; a one-question call verifies that an id actually serves Decisions:
 // 200 = live, 404 "No endpoints found" = listed but not served yet, 400 "does not exist" = absent.
 // Scanning only reads local files; nothing from them is sent anywhere. Without OPENROUTER_API_KEY it
 // skips the probes and compares against models.json alone.

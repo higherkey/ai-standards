@@ -11,7 +11,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'decision-models-'));
 const log = join(tmp, 'decision-log.jsonl');
 process.env.DECISION_LOG = log; // sysone reads this at load time
 const scripts = fileURLToPath(new URL('../skills/decision-models/scripts/', import.meta.url));
-const { MODELS, ALIASES, DEFAULT, entry, modelId, loadRegistry, decide, noul } = await import(new URL('../skills/decision-models/scripts/sysone.mjs', import.meta.url));
+const { MODELS, ALIASES, DEFAULT, entry, modelId, loadRegistry, decide, decidePanel, requiredModels, noul } = await import(new URL('../skills/decision-models/scripts/sysone.mjs', import.meta.url));
 const { cmpVersion, candidateVersions, versionOf, probe, checkModels, scanText, scanDir } = await import(new URL('../skills/decision-models/scripts/check.mjs', import.meta.url));
 
 const envWithoutKey = () => { const env = { ...process.env, DECISION_LOG: 'off' }; delete env.OPENROUTER_API_KEY; return env; };
@@ -36,6 +36,77 @@ test('entry resolves key, alias, and full id', () => {
   assert.equal(entry(MODELS.drex.id), MODELS.drex);
   assert.equal(entry('nope/x'), undefined);
   assert.equal(modelId('nope/x'), 'nope/x');
+});
+
+test('primary overrides keep distinct required routes and free v1.3 stays advisory', () => {
+  assert.deepEqual(requiredModels(), ['decider', 'drex']);
+  assert.deepEqual(requiredModels('pplx'), ['pplx', 'drex']);
+  assert.deepEqual(requiredModels(MODELS.drex.id), [MODELS.drex.id, 'decider']);
+  assert.deepEqual(requiredModels(MODELS.decider13.id), ['decider', 'drex']);
+});
+
+test('decidePanel uses identical questions, preserves disagreement, and bounds the free advisory', async (t) => {
+  const fetch = globalThis.fetch;
+  const key = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'test';
+  t.after(() => {
+    globalThis.fetch = fetch;
+    if (key === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = key;
+  });
+  const requests = [];
+  const questions = { q: noul('Did the tests pass?') };
+  let fail;
+  let freeCost = 0;
+  globalThis.fetch = async (_url, { body }) => {
+    const request = JSON.parse(body);
+    requests.push(request);
+    if (request.model === fail) return new Response('details redacted', { status: 429 });
+    return new Response(JSON.stringify({
+      model: request.model,
+      answers: { q: { type: 'noul', noul: request.model === MODELS.drex.id ? 0.2 : 0.9 } },
+      usage: { cost: request.model === MODELS.decider13.id ? freeCost : 0.001 },
+    }));
+  };
+  const evaluate = () => decidePanel(undefined, { tests: 'pass' }, questions, { log: false });
+  const result = await evaluate();
+  assert.deepEqual(requests.map(({ model }) => model), [MODELS.decider.id, MODELS.drex.id, MODELS.decider13.id]);
+  for (const { state, questions: received, provider } of requests) {
+    assert.deepEqual(state, { tests: 'pass' });
+    assert.deepEqual(received, questions);
+    assert.equal(provider.data_collection, 'deny');
+    assert.equal(provider.zdr, true);
+  }
+  assert.deepEqual(requests[2].provider.max_price, { prompt: 0, completion: 0, request: 0, image: 0 });
+  assert.deepEqual(result.required.map(({ response }) => response.answers.q.noul), [0.9, 0.2]);
+  assert.equal(result.advisory.response.usage.cost, 0);
+  freeCost = 1;
+  assert.equal((await evaluate()).advisory.unavailable, true);
+  fail = MODELS.decider13.id;
+  assert.equal((await evaluate()).advisory.unavailable, true);
+  fail = MODELS.drex.id;
+  await assert.rejects(evaluate(), (error) => error.status === 429 && !error.message.includes('details redacted'));
+});
+
+test('Drex chunk replies cannot replace answers from other chunks', async (t) => {
+  const fetch = globalThis.fetch;
+  const key = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'test';
+  t.after(() => {
+    globalThis.fetch = fetch;
+    if (key === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = key;
+  });
+  const questions = Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`q${i}`, noul(`Did check ${i} pass?`)]));
+  globalThis.fetch = async (_url, { body }) => {
+    const { model, questions: chunk } = JSON.parse(body);
+    const answers = Object.fromEntries(Object.keys(chunk).map((id) => [id, { type: 'noul', noul: 0.9 }]));
+    if (Object.hasOwn(chunk, 'q16')) answers.q0 = { type: 'noul', noul: 0.1 };
+    return new Response(JSON.stringify({ model, answers }));
+  };
+  const { answers } = await decide('drex', {}, questions, { log: false });
+  assert.equal(answers.q0.noul, 0.9);
+  assert.equal(answers.q16.noul, 0.9);
 });
 
 test('loadRegistry names the file when JSON is broken', () => {
@@ -137,9 +208,9 @@ test('checkModels reports only live/listed newer candidates', async () => {
 });
 
 test('scanText finds versioned ids and ignores lookalikes', () => {
-  const text = 'a "liquid/d1.1" b\nliquid/d1-ultra\nuse perplexity/pplx-decider-v1.2.\ntypesafe/jev-router\nbaseten/mammoth-1-20261001';
+  const text = 'a "liquid/d1.1" b\nliquid/d1-ultra\nuse perplexity/pplx-decider-v1.2.\ntypesafe/jev-router\nbaseten/mammoth-1-20261001\nliquid/d1.2-ultra\nliquid/d1.3-ultra-preview';
   assert.deepEqual(scanText(text).map((h) => [h.line, h.key, h.version]),
-    [[1, 'd1', '1.1'], [3, 'decider', '1.2'], [5, 'mammoth', '1']]);
+    [[1, 'd1', '1.1'], [2, 'ultra13', '1'], [3, 'decider', '1.2'], [5, 'mammoth', '1'], [6, 'ultra13', '1.2']]);
 });
 
 // A tree where every file mentions an id, but only src/a.ts may be read.

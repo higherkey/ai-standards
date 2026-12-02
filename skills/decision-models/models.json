@@ -1,15 +1,23 @@
 {
-  "verified": "2026-11-17",
+  "verified": "2026-12-02",
   "default": "decider",
+  "peer": "drex",
+  "advisory": "decider13",
   "aliases": { "pplx": "decider" },
   "watch": [],
   "models": {
-    "decider":  { "id": "perplexity/pplx-decider-v1.2", "family": "perplexity/pplx-decider-v{v}", "price": 0.020, "ctx": 262144, "aa": 69.8, "note": "default; best on our hard spot-check (62/63) and cheapest" },
-    "drex":     { "id": "nace-ai/drex-max",             "family": null,                           "price": 0.060, "ctx": 524288, "aa": 72.6, "maxQ": 16, "note": "top of AA v2.1; 16 questions/call (auto-split); >~130k state is BM25-selected" },
+    "decider":  { "id": "perplexity/pplx-decider-v1.2", "family": "perplexity/pplx-decider-v{v}", "price": 0.020, "ctx": 262144, "aa": 69.8, "note": "default primary; 162/162 on the repeated coding suite" },
+    "drex":     { "id": "nace-ai/drex-max",             "family": null,                           "price": 0.060, "ctx": 262144, "aa": 72.6, "maxQ": 16, "note": "default second model; 156/162 on the repeated coding suite; 16 questions per request" },
     "mammoth":  { "id": "baseten/mammoth-1",            "family": "baseten/mammoth-{v}",          "price": 0.100, "ctx": 16384,  "aa": 71.4, "note": "exact pattern/regex calls; best invariance; short inputs only" },
     "ultra":    { "id": "liquid/d1-ultra",              "family": null,                           "price": 0.042, "ctx": 32768,  "aa": 70.6, "note": "second opinion, other family; images; fastest of the strong set" },
     "elephant": { "id": "baseten/elephant-1",           "family": "baseten/elephant-{v}",         "price": 0.035, "ctx": 16384,  "aa": 66.4, "note": "fastest; weak on code details in our spot-check" },
     "jev":      { "id": "typesafe/jev-1.14",            "family": "typesafe/jev-{v}",             "price": 0.042, "ctx": 262144, "aa": 66.2, "note": "comparison only; 55-57/63 on our hard spot-check, unstable" },
-    "d1":       { "id": "liquid/d1.2",                  "family": "liquid/d{v}",                  "price": 0.020, "ctx": 65536,  "aa": null, "note": "comparison only; not in AA; d1.2 57-59/63 on our hard spot-check (d1.1 was 54-55), Brier 0.077, unstable" }
+    "d1":       { "id": "liquid/d1.2",                  "family": "liquid/d{v}",                  "price": 0.020, "ctx": 65536,  "aa": null, "note": "historical comparison; 57-59/63 on the November spot-check" },
+    "ultra12":  { "id": "liquid/d1.2-ultra",            "family": null,                           "price": 0.042, "ctx": 65536,  "aa": null, "note": "text and images; candidate for the second opinion role" },
+    "ultra13":  { "id": "liquid/d1.3-ultra",            "family": "liquid/d{v}-ultra",             "price": 0.042, "ctx": 65536,  "aa": null, "note": "text and images; candidate for the second opinion role" },
+    "bison":    { "id": "baseten/bison-1",             "family": "baseten/bison-{v}",             "price": 0.100, "ctx": 32768,  "aa": null, "note": "text and images; conservative context limit from model page" },
+    "groundhog":{ "id": "baseten/groundhog-1",         "family": "baseten/groundhog-{v}",         "price": 0.035, "ctx": 16384,  "aa": null, "note": "text and images; routing candidate" },
+    "joey":     { "id": "baseten/joey-1",              "family": "baseten/joey-{v}",              "price": 0.010, "ctx": 16384,  "aa": null, "note": "text and images; lower cost routing candidate" },
+    "decider13":{ "id": "perplexity/pplx-decider-v1.3:free", "family": null,                       "price": 0,     "ctx": 262144, "aa": null, "note": "zero-price advisory; 153/162 on the repeated coding suite" }
   }
 }
