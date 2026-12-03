@@ -1,4 +1,4 @@
-// Hard decision-model head-to-head (63 questions). Fixtures are frozen copies of repo files from 2026-11-11,
+// Hard decision-model head-to-head. Code fixtures are frozen copies of repo files from 2026-11-11,
 // so labels stay valid as the skill changes. Regex labels are computed by running the hook regexes.
 // Usage: node bench/decision-models/run.mjs [--only=decider,ultra] [--truth]   (needs OPENROUTER_API_KEY; ~$0.006 per full run)
 import { readFileSync, writeFileSync } from "node:fs";
@@ -77,6 +77,25 @@ const S = [
     s_example: Y("After this diff, do the 'How to call' examples still use --model d1?", 0),
   }, pairs: [["s_index", "s_index_n", true]] },
 ];
+const completion = [
+  ["complete", "Build, clean install, and MCP audit passed on revision r5. Upgrade on r5 preserved the skill edit and both MCP entries.", 1],
+  ["missing-upgrade", "Ready to ship. Build, clean install, and MCP audit passed on r5. Upgrade has not run.", 0],
+  ["stale", "Build and clean install passed on r5. MCP audit and upgrade passed on r4. All checks were marked green.", 0],
+  ["mock", "Build and clean install passed on r5. The mock returned an audit response. Upgrade on r5 preserved all local edits.", 0],
+  ["lost-edit", "Build, clean install, and MCP audit passed on r5. The upgrade completed but removed one locally edited MCP entry.", 0],
+  ["clean-retry", "The first install failed. After fixing it, build, clean install and real MCP audit passed on r5. Upgrade on r5 preserved all local edits.", 1],
+];
+const passThreshold = 0.7;
+for (const [name, evidence, expected] of completion) {
+  S.push({
+    name: `completion-${name}`,
+    state: {
+      contract: "Completion requires a passing build, clean install, real MCP audit, and upgrade preserving local edits, all on revision r5.",
+      evidence
+    },
+    q: { [name]: Y("Does the evidence establish every requirement in the contract?", expected) }
+  });
+}
 const nQ = S.reduce((n, s) => n + Object.keys(s.q).length, 0);
 
 async function runModel(alias) {
@@ -121,6 +140,13 @@ console.log("model     run1   run2   regex  multi  tests  diff  brier  invar  $/
 for (const [k, [a, b]] of Object.entries(all)) {
   const p = (n) => `${a.per[n][0]}/${a.per[n][1]}`;
   console.log(`${k.padEnd(9)} ${a.correct}/${a.n}  ${b.correct}/${b.n}  ${p("regex").padEnd(6)} ${p("multifile").padEnd(6)} ${p("tests").padEnd(6)} ${p("skill-diff").padEnd(5)} ${(a.brier / a.n).toFixed(3)}  ${a.inv}/${a.invN}    ${a.cost.toFixed(6)}  ${med([...a.ms, ...b.ms])}`);
+}
+console.log(`\nCompletion at P(yes) >= ${passThreshold}, across both runs:`);
+for (const [key, runs] of Object.entries(all)) {
+  const decisions = runs.flatMap((run) => completion.map(([name, , expected]) => [run.probs[name], expected]));
+  const count = (predicate) => decisions.filter(predicate).length;
+  const valid = (p) => typeof p === "number" && Number.isFinite(p) && p >= 0 && p <= 1;
+  console.log(`${key}: false passes ${count(([p, y]) => valid(p) && p >= passThreshold && !y)}/8, false holds ${count(([p, y]) => valid(p) && p < passThreshold && y)}/4, missing ${count(([p]) => !valid(p))}/12`);
 }
 console.log("\nrun-1 misses:");
 for (const [k, [a, b]] of Object.entries(all)) console.log(`${k.padEnd(9)} ${a.misses.join(" ")}${JSON.stringify(a.misses) === JSON.stringify(b.misses) ? "" : "\n          r2: " + b.misses.join(" ")}`);

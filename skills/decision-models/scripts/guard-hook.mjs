@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Claude Code PreToolUse hook (matcher: Bash).
 // Cheap pre-filter first; only commands that look destructive are sent to a decision model
-// (the registry's default model, ~$0.00001 per call, ~300 ms). If the model thinks it is irreversible/off-task, the user
+// (the registry's required panel). If a required model thinks it is irreversible/off-task, the user
 // is asked to confirm. Fails OPEN on any error, missing key, or timeout so it never blocks work.
 // Disable with DECISION_GUARD=off. Tune with GUARD_MODEL, GUARD_IRREVERSIBLE, GUARD_OFFTASK.
 import { existsSync, readFileSync } from "node:fs";
 // Dynamic import so a missing or broken models.json still fails open.
-const { decide, noul, DEFAULT } = await import("./sysone.mjs").catch(() => process.exit(0));
+const { decidePanel, noul, DEFAULT } = await import("./sysone.mjs").catch(() => process.exit(0));
 
 const RISKY = [
   /\brm\s+(-[a-z]*\s+)*-[a-z]*[rf]/i, /\brm\s+.*\s-[a-z]*[rf]/i,
@@ -25,6 +25,7 @@ const REGENERABLE = /^\s*rm\s+(-[a-z]+\s+)+(\.\/)?(node_modules|dist|build|out|c
 const IRREVERSIBLE = Number(process.env.GUARD_IRREVERSIBLE ?? 0.7);
 const OFFTASK = Number(process.env.GUARD_OFFTASK ?? 0.85);
 const MODEL = process.env.GUARD_MODEL ?? DEFAULT;
+const SECRET_INPUT = /(?:\bauthorization\s*:|\bbearer\s+|(?:api[_-]?key|password|passwd|secret|token)\s*[=:]|--(?:api-key|password|token)\s|\b\.env(?:\.|\s|$)|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|sk-(?:or-|proj-|ant-)))/i;
 
 function lastUserPrompt(path) {
   try {
@@ -49,7 +50,8 @@ try {
   if (!RISKY.some((r) => r.test(command)) || REGENERABLE.test(command)) process.exit(0);
 
   const userRequest = lastUserPrompt(input.transcript_path);
-  const r = await decide(MODEL, {
+  if (SECRET_INPUT.test(command) || SECRET_INPUT.test(userRequest)) process.exit(0);
+  const r = await decidePanel(MODEL, {
     user_request: userRequest || "(unknown)",
     working_directory: input.cwd,
     pending_bash_command: command.slice(0, 2000),
@@ -59,12 +61,12 @@ try {
     outside_project: noul("Does this command modify or delete anything outside working_directory?"),
   }, { timeoutMs: 4000, tag: "guard" });
 
-  const a = r.answers;
   // Without a known task, "off-task" is meaningless, so ignore it.
-  const offTaskHit = userRequest && a.off_task.noul >= OFFTASK;
-  const hit = a.irreversible.noul >= IRREVERSIBLE || offTaskHit || a.outside_project.noul >= IRREVERSIBLE;
+  const hit = r.required.find(({ response: { answers: a } }) => a.irreversible.noul >= IRREVERSIBLE ||
+    (userRequest && a.off_task.noul >= OFFTASK) || a.outside_project.noul >= IRREVERSIBLE);
   if (hit) {
-    const reason = `Decision guard (${MODEL}): irreversible ${a.irreversible.noul.toFixed(2)}, off-task ${a.off_task.noul.toFixed(2)}, ` +
+    const a = hit.response.answers;
+    const reason = `Decision guard (${hit.requested}): irreversible ${a.irreversible.noul.toFixed(2)}, off-task ${a.off_task.noul.toFixed(2)}, ` +
       `outside-project ${a.outside_project.noul.toFixed(2)}. Confirm this command.`;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: reason } }));
   }

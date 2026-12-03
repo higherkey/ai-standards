@@ -1,11 +1,11 @@
 ---
 name: decision-models
-description: "Optional: use cheap System One decision models (Perplexity Decider, d1-ultra, mammoth, Drex Max, elephant) via OpenRouter for fast typed yes/no, choice, and score judgments instead of spending main-model tokens. Requires OPENROUTER_API_KEY. Use when the user asks for a decision model (\"ask decider\", \"ask ultra\", \"ask mammoth\"), or when a narrow triage, routing, relevance-filtering, or spec-drift question can be answered from a small excerpt (is this task trivial, which files matter, does this code satisfy this requirement, did these edits drift from the plan)."
+description: "Optional: get cheap typed yes/no, choice, and score judgments from at least two System One models via OpenRouter. Requires OPENROUTER_API_KEY. Use when the user asks for a decision model or when narrow triage, routing, relevance filtering, or spec-drift can be judged from a small excerpt."
 ---
 
 # Decision Models (System One)
 
-Decision models read a state plus questions and return **probabilities**, not prose or tool calls. One call costs roughly $0.00001 to $0.0002 and takes about 0.3 to 0.5 s; output tokens are free. They handle narrow judgments, never code writing or explanations.
+Decision models read a state plus questions and return typed probabilities. Use them for narrow judgments.
 
 This skill is **optional**. If `OPENROUTER_API_KEY` is not set, skip it silently and fall back to the normal tiers in `subagent-delegate-on-rails`.
 
@@ -27,26 +27,20 @@ Use a decision model when the question is **narrow, answerable from the text you
 
 Do NOT use one for writing or editing code, open-ended reasoning, anything that needs an explanation, or as the sole gate on an irreversible action. Treat results as **advisory evidence**; when a result is low confidence or decisive, verify by reading the relevant lines yourself.
 
-## Which model
-Starting points from the Artificial Analysis Decision Index v2.1 (score / $ per 1M tasks), where the cost-quality Pareto front is Celeris (not on OpenRouter) → Decider → Drex Max. Treat the index as one input, not the final word: it lags new releases, may test a different version than the id you call (it scores d1, not the d1.2 we call), and its tasks may not match yours. Before relying on a model for a recurring judgment, spot-check it on a few labeled examples from your own work.
+## Default panel
 
-Our hard spot-check: 63 questions on real code, diffs, and test lists, with regex answers computed by running the regexes. Scores are correct answers out of 63 and cost per run.
+Send the same evidence and questions to at least two distinct models. The required pair is `decider` (Perplexity Decider v1.2) and `drex` (Nace Drex Max). The CLI also tries `decider13` as an advisory, with a zero price cap and a three-second timeout. Read required votes separately. Missing required evidence, disagreement, or a value near the decision threshold calls for reading the source. Treat v1.3 as supplemental evidence, especially since it shares a model family with v1.2.
 
-| Need | Model | Index / our check / limits |
-|---|---|---|
-| Default for triage, routing, drift, and code reading | `decider` | 69.8 / 62 at $0.00025 (best accuracy and calibration, cheapest); 262k context |
-| Second opinion from another family; images | `ultra` | 70.6 / 62 at $0.0005, fastest; 32k context |
-| Exact pattern or regex questions; order- or wording-sensitive calls | `mammoth` | 71.4 / 61, the only model with every regex right, at $0.0014; 16k context |
-| Very large state (above 262k) | `drex` | 72.6 / 60 at $0.0013; 16 questions per call (auto-split); above ~130k it retrieves passages instead of reading everything |
-| Fastest plain-language triage | `elephant` | 66.4 / 59; ~80 ms; 16k context; misses code details |
-| Comparison only | `jev`, `d1` | jev 66.2 / 55-57; d1 unscored / 57-59. Both are weak on code and their answers changed between runs |
+Keep the evidence short enough for both required models. The client splits Drex at 16 questions per request. `--model <key-or-id>` selects a primary and keeps a distinct required peer. Requesting `decider13` keeps the default pair and reports v1.3 as the advisory. `--models` lists available pins, context limits, and price snapshots. The single-model client is for benchmarking and endpoint probes.
 
-Context caps are hard. Prefer **small, scoped evidence per question**; many questions (up to 128; 16 for `drex`, which `decide()` splits for you) can share one state in a single call. Model ids live in `models.json`; `node <skill-dir>/scripts/decide.mjs --models` prints them with prices and context sizes.
+In the December 2 coding suite, Decider v1.2 scored 162/162 across three passes, Drex Max 156/162, and free Decider v1.3 153/162. Direct Celeris scored 232/240 on the broad suite and 135/162 on the deeper suite at about $2 per million deeper cards. It's a cheap routing candidate. Its three equal deeper totals hid answer flips, and it held three of four expected broad-suite completions at the 0.8 threshold. Celeris uses a separate [System One endpoint](https://docs.celeris.ai/decisions) and `CELERIS_API_KEY`.
 
 ## Keeping models current
+- Keep project-derived benchmark cases in the owning repo. Report coding accuracy, completion false passes, and specialist capability scores separately.
+- Use the [OpenRouter Decisions catalog](https://openrouter.ai/api/v1/models?output_modalities=decisions) to discover model families that version probes won't find. Verify the specific endpoint with an authenticated typed request.
 - `node <skill-dir>/scripts/check.mjs` probes OpenRouter for each model's current id and its likely next versions (about $0.0001 per run). `NEW` means a newer version is live; `COMING` means listed but not served yet. Exit code 1 means something needs action; 2 means no key and no `--scan`, so nothing ran.
 - Add `--scan <dir>` (repeatable) to list outdated ids in other repos. It reads local files only and works without a key.
-- To adopt a version, edit `models.json`. Before changing `default`, or a model a gate relies on, run `node bench/decision-models/run.mjs --only=<key>` from the ai-standards repo.
+- To adopt a version, edit `models.json`. Use `node bench/decision-models/run.mjs --only=<incumbent>,<candidate>` in ai-standards for the quick screen. Before changing a gate model, also run the application-specific labeled benchmark. Compare accuracy, calibration, latency, cost, and false passes. Inspect the actual evidence before declaring work complete.
 - Apps and evals pin their own ids on purpose. Find stale ones with `--scan` and bump them in their own repos, rerunning any eval tuned to the old id.
 - For a model that is announced but not served yet, add its id to `watch`; `check.mjs` reports it once it goes live.
 
@@ -61,6 +55,7 @@ Typed questions (`choice` / `score` / `noul`) via JSON on stdin:
 ```bash
 echo '{"state":{"ticket":"..."},"questions":{
   "team":{"type":"choice","instructions":"Which team owns this?","criteria":{"billing":"payments","web":"frontend"}},
+  "impact":{"type":"score","instructions":"How broad is the impact?","criteria":["One account","Many accounts","All accounts"]},
   "urgent":{"type":"noul","instructions":"Is this blocking revenue?"}}}' | node <skill-dir>/scripts/decide.mjs --model decider
 ```
 
@@ -68,11 +63,10 @@ Spec-vs-code audit across many claims: `node <skill-dir>/scripts/audit.mjs --hel
 
 ## Reading results
 - `noul` is P(yes), 0 to 1. `choice` returns the pick plus `confidence` and per-option `probabilities`. `score` returns a value on the ordered criteria.
-- **Calibration differs by model.** On our spot-check, decider and ultra had the lowest Brier scores (0.018 and 0.019), while d1 and jev were the worst (0.077 for d1.2, 0.074 for jev). Even strong models can be confidently wrong on subtle code details, such as what `slice(0, n)` keeps or a case-insensitive regex flag. For those, read the line yourself. Start around 0.7 for "act on it" and treat below 0.5 as "unsure"; tune using the usage log.
-- If two models disagree, or confidence is under about 0.6, escalate once (decider to ultra, or to mammoth for exact pattern questions or when wording or option order might matter) or read the source yourself. Do not loop.
+- Read the `required` answers and probabilities per model. `advisory.unavailable` means free v1.3 did not return valid zero-cost results in time. If a required request fails, the CLI exits with an error. Before using thresholds for recurring calls, calibrate on labeled examples of that exact task.
 
 ## Optional: destructive-command guard (Claude Code)
-`scripts/guard-hook.mjs` is a PreToolUse hook for Bash. A regex pre-filter sends only risky-looking commands to the registry's default model (set `GUARD_MODEL=<key>` to use another) and asks the user to confirm when the model judges them irreversible, off-task, or outside the project. It fails open (never blocks on errors or a missing key). It is opt-in: register it yourself in `.claude/settings.json` under `hooks.PreToolUse` with matcher `Bash` and command `node <absolute-skill-dir>/scripts/guard-hook.mjs`. Disable with `DECISION_GUARD=off`.
+`scripts/guard-hook.mjs` is an opt-in PreToolUse hook for Bash. After a regex match, it sends the command and the recent user request to the panel. Use it only where both are suitable to send externally. The hook skips common credential patterns and fails open on errors or a missing key. Either required model can trigger confirmation for irreversible, off-task, or out-of-project commands. Register it in `.claude/settings.json` under `hooks.PreToolUse` with matcher `Bash` and command `node <absolute-skill-dir>/scripts/guard-hook.mjs`. Set `GUARD_MODEL=<key>` to select a primary or `DECISION_GUARD=off` to disable the hook.
 
 ## Cost and usage log
 Each call appends metadata only (time, model, latency, tokens, cost; never state content) to `~/.ai-standards/decision-log.jsonl`. Override the path with `DECISION_LOG`, or set `DECISION_LOG=off`.
@@ -81,4 +75,4 @@ Each call appends metadata only (time, model, latency, tokens, cost; never state
 The state you send goes to OpenRouter and the model's provider. Never include `.env` files, API keys, tokens, credentials, or customer personal data. Send excerpts, not whole repos, unless the user has said that project is fine to send. `audit.mjs` skips `.env*`, databases, lockfiles, `node_modules`, `dist`, and `.git`.
 
 ## Reporting
-Say which model you used, what state you sent (briefly), the probabilities, your own read, and the cost.
+Report the models, a brief description of the evidence, each required vote, any disagreement, and the cost.
