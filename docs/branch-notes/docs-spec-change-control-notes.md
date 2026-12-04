@@ -13,3 +13,4 @@
 ## 4. Deferred Items (4c)
 
 - Regenerate `known-hashes.json` after the next release tag.
+- Peer review: "the owner" changed to "the user" to match the rest of the standards; a real global sync (claude, antigravity) into a temp home delivered the rule to both rules files.
