@@ -25,7 +25,7 @@ Use a decision model when the question is **narrow, answerable from the text you
 - Filtering: "is this log or tool output relevant to the task?" Drop or trim it before reading it yourself.
 - Sanity gates before an irreversible step (advisory only).
 
-Do NOT use one for writing or editing code, open-ended reasoning, anything that needs an explanation, or as the sole gate on an irreversible action. Treat results as **advisory evidence**; when a result is low confidence or decisive, verify by reading the relevant lines yourself.
+Use a full reviewer for code changes and open-ended reasoning. Treat decision-model results as **advisory evidence**. Verify low-confidence or consequential results against the source, and use independent evidence for irreversible actions.
 
 ## Default panel
 
@@ -33,7 +33,13 @@ Send the same evidence and questions to at least two distinct models. The requir
 
 Keep the evidence short enough for both required models. The client splits Drex at 16 questions per request. `--model <key-or-id>` selects a primary and keeps a distinct required peer. Requesting `decider13` keeps the default pair and reports v1.3 as the advisory. `--models` lists available pins, context limits, and price snapshots. The single-model client is for benchmarking and endpoint probes.
 
-In the December 2 coding suite, Decider v1.2 scored 162/162 across three passes, Drex Max 156/162, and free Decider v1.3 153/162. Direct Celeris scored 232/240 on the broad suite and 135/162 on the deeper suite at about $2 per million deeper cards. It's a cheap routing candidate. Its three equal deeper totals hid answer flips, and it held three of four expected broad-suite completions at the 0.8 threshold. Celeris uses a separate [System One endpoint](https://docs.celeris.ai/decisions) and `CELERIS_API_KEY`.
+In the December 2 coding suite, Decider v1.2 scored 162/162 across three passes, Drex Max 156/162, and free Decider v1.3 153/162.
+
+## Debugging benchmark misses
+
+- For a surprising miss or flip, hold the evidence fixed. Use an exact repeat to measure variability, then change one thing at a time. Reverse choice order while preserving option IDs, or try equivalent wording. Invert a yes/no prompt only when the two questions are logical complements and compare the original probability with `1 - P(complement)`. Treat repeats as consistency checks for that model.
+- Optional **Celeris explanation probe**. On its direct [System One endpoint](https://docs.celeris.ai/decisions), use `CELERIS_API_KEY` and set top-level `x_celeris.explain` to `true`. Read the sentence from `x_celeris.explanations[questionId]`. Check the explanation against the original evidence before using it to change a prompt or label. Keep Celeris outside reviewer selection, completion gates, and the required panel.
+- In a 21-case trial, both judges found the right diagnosis on 15 cases with explanations and 13 without. They found the decisive rule on all nine project cases in both arms. Reserve explanations for a specific follow-up and measure coverage and accuracy separately when experimenting with large batches. Celeris documents limits of 64 questions with explanations and 512 in plain mode.
 
 ## Keeping models current
 - Keep project-derived benchmark cases in the owning repo. Report coding accuracy, completion false passes, and specialist capability scores separately.
