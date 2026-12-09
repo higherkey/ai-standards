@@ -1,6 +1,6 @@
 # Branch Notes: docs/decision-model-reporting
 
-> **Status:** in-progress · **Next:** Open the review PR · **Updated:** 2026-12-08
+> **Status:** in-review (PR #44) · **Next:** Review PR feedback · **Updated:** 2026-12-08
 
 ## 1. Discoveries & Deviations
 - The skill already asked for per-model votes, evidence, disagreement, and cost; it lacked a required pre-query read and query-framing disclosure.
