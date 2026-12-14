@@ -170,8 +170,31 @@ function backup(s, rel) {
   writeFile(path.join(s.root, BACKUP_DIR, s.disk(rel)), fs.readFileSync(abs(s, rel)));
 }
 
-function install(s, rel, buf) {
-  writeFile(abs(s, rel), buf);
+const UTF8_BOM = Buffer.from('\uFEFF');
+const bomLength = (buf) => buf.subarray(0, UTF8_BOM.length).equals(UTF8_BOM) ? UTF8_BOM.length : 0;
+
+function matchLegacyPrefix(current, base) {
+  const saved = normalize(base).toString('latin1');
+  if (!saved) return null;
+  const pattern = saved.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&').replaceAll('\n', '\\r?\\n');
+  const start = bomLength(current);
+  const match = current.subarray(start).toString('latin1').match(new RegExp('^' + pattern));
+  return match ? current.subarray(0, start + match[0].length) : null;
+}
+
+function install(s, rel, buf, { appendRules = false, legacyPrefix } = {}) {
+  const file = abs(s, rel);
+  const rules = rel === s.rules && s.ruleBlock ? readIfExists(file) : null;
+  const text = rules?.toString('utf8');
+  const block = text === undefined ? null : s.ruleBlock(text, file);
+  if (legacyPrefix && !rules?.subarray(0, legacyPrefix.length).equals(legacyPrefix)) {
+    throw new Error(`Codex rules changed while syncing ${file}. Retry the sync.`);
+  }
+  const content = block
+    ? text.slice(0, block.index) + buf.toString('utf8') + text.slice(block.index + block[0].length)
+    : legacyPrefix ? Buffer.concat([rules.subarray(0, bomLength(legacyPrefix)), buf, rules.subarray(legacyPrefix.length)])
+      : appendRules ? Buffer.concat([rules, Buffer.from('\n\n'), buf]) : buf;
+  writeFile(file, content);
   writeFile(basePath(s, rel), buf);
   fs.rmSync(abs(s, rel) + SIDECAR, { force: true });
 }
@@ -229,7 +252,7 @@ async function resolveEdited(s, rel, info, prevHash, newHash) {
 
 async function syncFile(s, rel, newBuf, prevHash, knownList) {
   const newHash = hashOf(newBuf);
-  const cur = readIfExists(abs(s, rel));
+  let cur = readIfExists(abs(s, rel));
 
   if (cur === null) {
     if (prevHash !== undefined) {
@@ -244,6 +267,31 @@ async function syncFile(s, rel, newBuf, prevHash, knownList) {
     return newHash;
   }
 
+  let baseBuf = readIfExists(basePath(s, rel));
+  if (rel === s.rules && s.ruleBlock) {
+    const file = abs(s, rel);
+    const block = s.ruleBlock(cur.toString('utf8'), file);
+    if (block) {
+      cur = Buffer.from(block[0]);
+    } else if (baseBuf && s.ruleBlock(baseBuf.toString('utf8'), basePath(s, rel))) {
+      if (await decide(s, 'deleted', rel, {}) !== 'restore') {
+        note(s, rel, 'managed rules section deleted locally; not restored');
+        return prevHash ?? hashOf(baseBuf);
+      }
+      backup(s, rel);
+      install(s, rel, newBuf, { appendRules: true });
+      s.counts.updated++;
+      return newHash;
+    } else {
+      const legacyPrefix = baseBuf && matchLegacyPrefix(cur, baseBuf);
+      if (legacyPrefix || (!baseBuf && prevHash === undefined)) {
+        backup(s, rel);
+        install(s, rel, newBuf, { appendRules: !legacyPrefix, legacyPrefix });
+        s.counts.updated++;
+        return newHash;
+      }
+    }
+  }
   const curHash = hashOf(cur);
   if (curHash === newHash) {
     writeFile(basePath(s, rel), newBuf);
@@ -251,7 +299,6 @@ async function syncFile(s, rel, newBuf, prevHash, knownList) {
     return newHash;
   }
 
-  let baseBuf = readIfExists(basePath(s, rel));
   let installed = baseBuf ? hashOf(baseBuf) : prevHash;
   if (curHash === installed || knownList.includes(curHash)) {
     install(s, rel, newBuf);
@@ -308,6 +355,8 @@ async function pruneFile(s, rel, prevHash, knownList) {
 
 // ---------- entry point ----------
 
+const webSkills = new Set(['accessibility-and-a11y-slim', 'design-review', 'frontend-ui-engineering-slim', 'longest-contentful-paint-slim']);
+
 export async function syncTarget(target, ctx) {
   const { sourceDir, targetDir, force = false, interactive = false, ask = null, log } = ctx;
   const layout = target.layouts[ctx.global ? 'global' : 'project'];
@@ -315,35 +364,74 @@ export async function syncTarget(target, ctx) {
   const display = ctx.global ? displayPath(root) : `${layout.rootDir}/`;
   const managed = target.managed(fsSource(sourceDir));
   const prev = readManifest(root);
-  const prevFiles = prev.files || {};
+  const prevFiles = { ...prev.files };
+  const inScope = (rel) => layout.skillsOnly ? rel.startsWith('skills/')
+    : !layout.rulesOnly || rel === managed.rules;
+  const skipped = (rel) => ctx.skipWebGuidance && rel.startsWith('skills/') && webSkills.has(rel.split('/')[1]);
   const known = loadKnownHashes(sourceDir)[target.name] || {};
   const s = {
     name: target.name, root, disk: layout.diskPath, sourceDir, log, force, interactive: interactive && Boolean(ask), ask, sticky: {}, notes: [],
-    counts: { added: 0, updated: 0, merged: 0, kept: 0, conflicts: 0, removed: 0 }
+    counts: { added: 0, updated: 0, merged: 0, kept: 0, conflicts: 0, removed: 0 },
+    rules: managed.rules, ruleBlock: target.ruleBlock
   };
 
   fs.mkdirSync(root, { recursive: true });
+  const previous = previousPaths(root, prev);
+  let skillUsers;
+  if (layout.sharedProjectSkills) {
+    // Older pilot builds tracked Codex project skills in the root manifest.
+    const legacy = readManifest(targetDir);
+    const legacyPaths = (legacy.target === undefined && legacy.rules === 'AGENTS.md')
+      ? Object.keys(legacy.files || {}).filter((rel) => rel.startsWith('skills/')
+        && !rel.includes('\\') && !rel.split('/').some((part) => part === '..' || part === '.')) : [];
+    skillUsers = prev.skillUsers ?? {
+      antigravity: prev.rules ? previous.filter((rel) => rel.startsWith('skills/')) : [],
+      codex: legacyPaths
+    };
+    for (const rel of legacyPaths) {
+      if (Object.hasOwn(prevFiles, rel)) continue;
+      prevFiles[rel] = legacy.files[rel];
+      previous.push(rel);
+      const snapshot = readIfExists(path.join(targetDir, BASE_DIR, '.agents', rel));
+      if (snapshot) writeFile(basePath(s, rel), snapshot);
+    }
+    skillUsers[target.name] = [
+      ...(skillUsers[target.name] ?? []).filter(skipped),
+      ...[...managed.files.keys()].filter((rel) => rel.startsWith('skills/') && !skipped(rel))
+    ];
+  }
+  const usedSkills = new Set(Object.values(skillUsers ?? {}).flat());
   const nextFiles = {};
   for (const [rel, buf] of managed.files) {
+    if (!inScope(rel) || skipped(rel)) continue;
     const hash = await syncFile(s, rel, buf, prevFiles[rel], known[rel] || []);
     if (hash !== undefined) nextFiles[rel] = hash;
   }
-  for (const rel of previousPaths(root, prev)) {
+  for (const rel of new Set(previous)) {
+    if (layout.rulesOnly && !inScope(rel)) continue;
+    if (!inScope(rel) || skipped(rel) || usedSkills.has(rel)) {
+      if (!Object.hasOwn(nextFiles, rel) && Object.hasOwn(prevFiles, rel)) nextFiles[rel] = prevFiles[rel];
+      continue;
+    }
     if (!managed.files.has(rel)) await pruneFile(s, rel, prevFiles[rel], known[rel] || []);
   }
 
   const manifest = {
     manifestVersion: MANIFEST_VERSION,
     packageVersion: packageVersion(sourceDir),
+    target: layout.skillsOnly ? (prev.target ?? target.name) : target.name,
     files: Object.fromEntries(Object.entries(nextFiles).sort(([a], [b]) => a.localeCompare(b))),
-    skills: managed.skills,
-    agents: managed.agents,
-    rules: managed.rules
+    skills: skillUsers ? [...new Set([...usedSkills].map((rel) => rel.split('/')[1]))].sort()
+      : layout.rulesOnly ? []
+        : ctx.skipWebGuidance ? managed.skills.filter((skill) => !webSkills.has(skill) || prev.skills?.includes(skill)) : managed.skills,
+    agents: layout.skillsOnly ? (prev.agents ?? []) : managed.agents,
+    rules: layout.skillsOnly ? prev.rules : managed.rules,
+    ...(skillUsers && { skillUsers })
   };
   writeFile(path.join(root, MANIFEST_NAME), JSON.stringify(manifest, null, 2) + '\n');
 
   layout.finalize?.({ root, log, display });
-  report(s, display, managed);
+  report(s, display, manifest);
 }
 
 /** Shorten paths under the home directory to ~/..., else return the absolute path (with trailing separator). */
@@ -355,7 +443,9 @@ function displayPath(dir) {
 function report(s, display, managed) {
   const { counts: c } = s;
   const extras = managed.agents.length ? ` and ${managed.agents.length} subagents` : '';
-  s.log(`✅ [${s.name}] ${managed.skills.length} skills${extras} synchronized to ${display}.`);
+  const scope = [managed.skills.length && `${managed.skills.length} skills${extras}`, managed.rules && 'rules']
+    .filter(Boolean).join(' and ') || 'standards';
+  s.log(`✅ [${s.name}] ${scope} synchronized to ${display}.`);
   for (const line of s.notes) s.log(`ℹ️ [${s.name}] ${line}`);
   const parts = [`${c.updated} updated`, `${c.merged} merged`, `${c.kept} kept (edited)`, `${c.conflicts} conflicts`];
   if (c.added) parts.push(`${c.added} added`);

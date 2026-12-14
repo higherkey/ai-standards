@@ -55,7 +55,7 @@ const target = {
   name: 'antigravity',
   describe: 'Google Antigravity: .agents/skills/ and .agents/AGENTS.md',
   layouts: {
-    project: { rootDir: '.agents', diskPath: identity },
+    project: { rootDir: '.agents', diskPath: identity, sharedProjectSkills: true },
     global: { rootDir: '.gemini/config', diskPath: globalDiskPath, finalize: registerSkills }
   },
   managed,
