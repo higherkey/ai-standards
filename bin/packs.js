@@ -12,14 +12,14 @@ const isObject = (value) => value !== null && typeof value === 'object' && !Arra
 
 function inspectTarball(artifact, flag) {
   const read = (member) => {
-    const result = spawnSync('tar', ['-xOzf', artifact, member], { encoding: 'utf8' });
+    const result = spawnSync('tar', ['-xOzf', artifact, member], { encoding: 'utf8', maxBuffer: 1 << 28 });
     if (result.error?.code === 'ENOENT') throw new Error(`${flag} requires tar on PATH.`);
     if (result.error || result.status !== 0) throw new Error(`Cannot inspect ${member} in the tarball.`);
     return result.stdout;
   };
   const manifest = JSON.parse(read('package/package.json'));
   const bin = isObject(manifest?.bin) ? Object.entries(manifest.bin).find(([name]) => name.endsWith(MCP_SUFFIX)) : null;
-  if (typeof manifest?.name !== 'string' || !bin) {
+  if (typeof manifest?.name !== 'string' || !bin || bin[0] === MCP_SUFFIX) {
     throw new Error(`${flag} needs a tarball whose package.json has a name and a bin entry ending in "${MCP_SUFFIX}".`);
   }
   const entry = path.posix.normalize(bin[1]);

@@ -823,7 +823,8 @@ test('--pack validates names and tarball arguments before writing', () => {
     ['Bad_Name=a.tgz', /Invalid pack name "Bad_Name"/],
     ['standards=a.tgz', /standards pack takes no tarball/],
     ['demo', /--pack demo needs a tarball: --pack demo=<file\.tgz>/],
-    ['demo=missing.tgz', /--pack demo requires a \.tgz file/]
+    ['demo=missing.tgz', /--pack demo requires a \.tgz file/],
+    ['constructor=missing.tgz', /--pack constructor requires a \.tgz file/]
   ]) {
     const result = run([...base, '--pack', pack]);
     assert.strictEqual(result.status, 1, pack);

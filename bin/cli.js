@@ -97,7 +97,7 @@ class UsageError extends Error {}
 
 function parseArgs() {
   const args = process.argv.slice(2);
-  const options = { packs: {}, help: false, force: false, yes: false, global: false, agent: null, target: process.cwd(), targetGiven: false };
+  const options = { packs: Object.create(null), help: false, force: false, yes: false, global: false, agent: null, target: process.cwd(), targetGiven: false };
 
   const valueOf = (i, flag) => {
     const next = args[i + 1];
@@ -125,7 +125,7 @@ function parseArgs() {
         const [name, ...rest] = item.split('=');
         const tarball = rest.join('=');
         if (!PACK_NAME.test(name)) throw new UsageError(`Invalid pack name "${name}". Use 'standards' or <name>=<file.tgz> with a lowercase name.`);
-        if (name === 'standards' ? tarball : (!tarball || (name in options.packs && options.packs[name] !== tarball))) {
+        if (name === 'standards' ? tarball : (!tarball || (Object.hasOwn(options.packs, name) && options.packs[name] !== tarball))) {
           throw new UsageError(name === 'standards' ? 'The standards pack takes no tarball.' : `--pack ${name} needs a tarball: --pack ${name}=<file.tgz>.`);
         }
         if (name !== 'standards') options.packs[name] = tarball;
