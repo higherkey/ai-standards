@@ -1,6 +1,6 @@
 # Standardized AI Workflows & Rules
 
-This repository contains the centralized source of truth (SSOT) for personal AI rules and skills. It defines development standards, review workflows, and tracking mechanisms for agentic coding assistants. One portable set of skills and rules is synced to each supported tool through pluggable **targets**: currently `antigravity` and `claude` (Claude Code).
+This repository contains the centralized source of truth (SSOT) for personal AI rules and skills. It defines development standards, review workflows, and tracking mechanisms for agentic coding assistants. One portable set of skills and rules is synced to each supported tool through pluggable **targets**: currently `antigravity`, `claude` (Claude Code), and `codex` (OpenAI Codex).
 
 ---
 
@@ -94,17 +94,21 @@ The CLI has no default target. Choose one explicitly:
 ```bash
 npx ai-standards-sync --agent claude
 npx ai-standards-sync --agent antigravity
+npx ai-standards-sync --agent codex
+npx ai-standards-sync --agent pi
 npx ai-standards-sync --agent claude,antigravity
 npx ai-standards-sync --agent all --yes
 ```
+
+Codex receives project guidance in the repository-root `AGENTS.md` and skills in `.agents/skills/`. Global installs write guidance to `~/.codex/AGENTS.md` and skills to `~/.agents/skills/`. MCP configuration is left unchanged; configure project servers in Codex separately.
 
 - `--agent <name[,name]|all>` (alias `-a`) selects targets. `all` expands to every registered target and requires confirmation: a prompt when interactive, or `--yes`/`-y` when not.
 - **Persist your choice** in `.ai-standards.json` at the project root:
   ```json
   { "agents": ["claude"] }
   ```
-- Resolution order: `--agent`, then `.ai-standards.json`, then legacy detection, then an interactive prompt (TTY only; saves your answer to `.ai-standards.json`). If none applies the CLI errors and names `--agent`; under a `postinstall` hook it only warns and exits 0.
-- **Legacy installs:** a project with an existing `.agents/skills/plan-review/SKILL.md` is auto-detected as `antigravity`.
+- Resolution order: `--agent`, then `.ai-standards.json`, then existing Codex and Antigravity installs, then an interactive prompt (TTY only; saves your answer to `.ai-standards.json`). If both installs are detected, plain sync updates both. If none applies the CLI errors and names `--agent`; under a `postinstall` hook it only warns and exits 0.
+- **Legacy installs:** without a Codex manifest, a project with an existing `.agents/skills/plan-review/SKILL.md` is auto-detected as `antigravity`.
 
 ### Outputs per target
 
@@ -112,14 +116,32 @@ npx ai-standards-sync --agent all --yes
 |---|---|---|---|
 | `antigravity` | `.agents/skills/` | `.agents/AGENTS.md` (core `AGENTS.md` plus an Antigravity adapter). Updated on upgrade like any managed file; local edits are merged or kept. Put local rules in this file. | none |
 | `claude` | `.claude/skills/` | `.claude/rules/ai-standards.md` (core plus a Claude adapter). Updated on upgrade like any managed file. Put local rules in `CLAUDE.md`, which loads alongside it. | `.claude/agents/rails-*.md` subagents |
+| `codex` | `.agents/skills/` | repository-root `AGENTS.md`. Sync adds a marked section for the core rules and Codex adapter. Keep project-specific guidance outside the marked section. | none |
+| `pi` | `.pi/skills/` | none yet (Pi reads `AGENTS.md` files shared with other tools, so where the rules go is undecided) | none |
 
-- Each target writes `.ai-standards-manifest.json` in its install root (`.agents/` or `.claude/`) listing what it installed (with content hashes). Only files listed there are ever updated or pruned; your own skills, agents, and settings are never touched.
+- Each target writes `.ai-standards-manifest.json` in its install root, listing what it installed (with content hashes). Only files listed there are ever updated or pruned; your own skills, agents, and settings are never touched.
+- Codex and Antigravity share the project skill files and their install record under `.agents/`. Either target can update a shared skill. Sync prunes a retired skill after both installed targets drop it.
 - Personal `~/.claude/skills` entries shadow same-named project skills in Claude Code.
+
+### Packs
+
+`--pack` (`-p`, comma-separated or repeated) chooses what to install. `standards` is the default rules-and-skills sync, so `--pack standards` is the same as omitting the flag. `--pack <name>=<file.tgz>` installs any npm package from a tarball inside the project and registers its MCP server in `.mcp.json`.
+
+```sh
+npx ai-standards-sync --agent claude --pack my-tools=artifacts/my-tools-1.0.0.tgz
+```
+
+- The tarball's `package.json` must have a `name` and a `bin` entry whose key ends in `-mcp` (for example `my-tools-mcp`). The server is registered as `my-tools`, the key without `-mcp`, and launched with `node <that bin file>`. `<name>` is only a label for the command.
+- Sync adds the tarball as an exact dev dependency (`--ignore-scripts`), records its integrity in the npm lockfile, and keeps any existing `.mcp.json` entry of the same name. Claude Code asks for approval before using a project server. Re-run with a new tarball to upgrade, and keep the tarball at its recorded path for clean installs.
+- If the package declares `engines.node`, the running Node must meet it. `tar` must be on PATH.
+- Claude Code project setup only: not `--global`, and not other agents. Hosted distribution is not part of this tool.
+
+`--skip-web-guidance` saves a preference in `.ai-standards.json` so later syncs skip the accessibility, design review, frontend engineering and LCP skills. Commit the config to share the choice. Set `"skipWebGuidance": false` or remove it to sync them again. Installed copies and local edits stay in place.
 
 ### Global (user-level) install
 
 ```bash
-npx ai-standards-sync --global --agent claude,antigravity
+npx ai-standards-sync --global --agent claude,antigravity,codex,pi
 ```
 
 `--global` (`-g`) installs under your home directory instead of the project (`--target` overrides the base, handy for testing). The choice is read from and saved to `~/.ai-standards.json`.
@@ -128,6 +150,8 @@ npx ai-standards-sync --global --agent claude,antigravity
 |---|---|---|---|
 | `claude` | `~/.claude/skills/` | `~/.claude/rules/ai-standards.md` | `~/.claude/agents/rails-*.md` (`CLAUDE.md` and `settings.json` are never touched) |
 | `antigravity` | `~/.gemini/config/skills/` | `~/.gemini/config/rules/AGENTS.md` | `~/.gemini/config/skills.json` gets a `{ "path": "skills" }` entry if missing (other entries kept) |
+| `codex` | `~/.agents/skills/` | `~/.codex/AGENTS.md` | none |
+| `pi` | `~/.pi/agent/skills/` | none yet | none |
 
 - Manifest, `.ai-standards-base/` snapshots, backups and `.ai-standards-new` sidecars live under each root, next to the real files.
 - A personal skill with the same name as a packaged one is protected: an existing unmanaged file that differs counts as edited, so it is kept (with a sidecar) or prompted for, never silently overwritten.

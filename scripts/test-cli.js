@@ -22,8 +22,8 @@ function baseEnv(extra = {}) {
 }
 
 // stdio is piped, so the CLI never sees a TTY.
-function run(args, { env = {}, cliPath = cli } = {}) {
-  const result = spawnSync(process.execPath, [cliPath, ...args], { env: baseEnv(env), encoding: 'utf8', stdio: 'pipe' });
+function run(args, { env = {}, cliPath = cli, nodeArgs = [] } = {}) {
+  const result = spawnSync(process.execPath, [...nodeArgs, cliPath, ...args], { env: baseEnv(env), encoding: 'utf8', stdio: 'pipe' });
   return { status: result.status, out: `${result.stdout}${result.stderr}` };
 }
 
@@ -110,6 +110,179 @@ test('claude sync writes skills, 5 agents, rules; --force replaces an edited rul
   fs.writeFileSync(path.join(dir, '.claude/rules/ai-standards.md'), 'stale');
   run(['-a', 'claude', '-t', dir, '--force']);
   assert.ok(read(dir, '.claude/rules/ai-standards.md').includes('Claude Code Adapter'));
+});
+
+test('codex sync writes root AGENTS.md and project skills without touching MCP config', () => {
+  const dir = freshDir();
+  fs.mkdirSync(path.join(dir, '.codex'));
+  fs.writeFileSync(path.join(dir, '.codex/config.toml'), '[mcp_servers.demo-tools]\ncommand = "node"\n');
+  assert.strictEqual(run(['--agent', 'codex', '--target', dir]).status, 0);
+  assert.ok(exists(dir, 'AGENTS.md'));
+  assert.ok(read(dir, 'AGENTS.md').includes('OpenAI Codex Adapter'));
+  assert.ok(exists(dir, '.agents/skills/plan-review/SKILL.md'));
+  assert.ok(exists(dir, '.ai-standards-manifest.json'));
+  assert.strictEqual(read(dir, '.codex/config.toml'), '[mcp_servers.demo-tools]\ncommand = "node"\n');
+  assert.ok(!exists(dir, '.codex/AGENTS.md'));
+  assert.ok(!exists(dir, '.claude'));
+});
+
+test('codex global sync writes Codex AGENTS.md and user skills', () => {
+  const dir = freshDir();
+  assert.strictEqual(globalRun(dir, 'codex').status, 0);
+  assert.ok(exists(dir, '.codex/AGENTS.md'));
+  assert.ok(read(dir, '.codex/AGENTS.md').includes('OpenAI Codex Adapter'));
+  assert.ok(exists(dir, '.agents/skills/plan-review/SKILL.md'));
+  assert.ok(!exists(dir, 'AGENTS.md'));
+});
+
+test('Codex install is auto-detected before the shared Antigravity skills fingerprint', () => {
+  const dir = freshDir();
+  fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# Project instructions\n');
+  assert.strictEqual(run(['--agent', 'codex', '--target', dir]).status, 0);
+  const rules = read(dir, 'AGENTS.md');
+  assert.ok(rules.startsWith('# Project instructions\n'));
+  assert.ok(rules.includes('OpenAI Codex Adapter'));
+  assert.ok(!exists(dir, 'AGENTS.md.ai-standards-new'));
+  fs.unlinkSync(path.join(dir, '.agents', SKILL));
+  const { status, out } = run(['--target', dir]);
+  assert.strictEqual(status, 0, out);
+  assert.strictEqual(read(dir, 'AGENTS.md'), rules);
+  assert.ok(!exists(dir, '.agents/' + SKILL));
+  assert.ok(out.includes('Detected an existing Codex install'), out);
+  assert.ok(!exists(dir, '.agents/AGENTS.md'));
+  assert.ok(!exists(dir, '.gemini'));
+});
+
+test('Codex upgrades its rule block and keeps project instructions outside it', () => {
+  const dir = freshDir();
+  const older = packageCopy();
+  const newer = packageCopy((p) => editFile(p, 'targets/codex/adapter.md', (text) => text + '\nNew Codex rule.\n'));
+  const install = (pkg, extra = []) => run(['-a', 'codex', '-t', dir, ...extra], { cliPath: pkg.cli });
+  fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# Project instructions\n');
+  assert.strictEqual(install(older).status, 0);
+  const original = read(dir, 'AGENTS.md');
+  assert.strictEqual(install(newer).status, 0);
+  const updated = read(dir, 'AGENTS.md');
+  assert.ok(updated.includes('New Codex rule.'), updated);
+  assert.strictEqual(updated.replace('\n\nNew Codex rule.\n', '\n'), original);
+  editFile(dir, 'AGENTS.md', (text) => text.replace('New Codex rule.', 'Local change inside block.') + '\nLocal footer.\n');
+  assert.strictEqual(install(newer, ['--force']).status, 0);
+  assert.strictEqual(read(dir, 'AGENTS.md'), updated + '\nLocal footer.\n');
+});
+
+test('project targets do not prune shared skills until both drop them', () => {
+  const older = packageCopy();
+  const retired = 'skills/git-branch-cleanup/SKILL.md';
+  const newer = packageCopy((p) => fs.unlinkSync(path.join(p, retired)));
+  for (const first of ['antigravity', 'codex']) {
+    const second = first === 'antigravity' ? 'codex' : 'antigravity';
+    const dir = freshDir();
+    const install = (pkg, agents) => run(['-a', agents, '-t', dir], { cliPath: pkg.cli });
+    assert.strictEqual(install(older, `${first},${second}`).status, 0);
+    assert.strictEqual(install(newer, first).status, 0);
+    assert.ok(exists(dir, '.agents/' + retired));
+    assert.strictEqual(install(older, second).status, 0);
+    assert.ok(exists(dir, '.agents/' + retired));
+    assert.strictEqual(install(newer, second).status, 0);
+    assert.ok(!exists(dir, '.agents/' + retired));
+    assert.ok(exists(dir, '.agents/AGENTS.md') && exists(dir, 'AGENTS.md'));
+  }
+});
+
+test('plain sync upgrades both installed targets when there is no explicit config', () => {
+  const dir = freshDir();
+  const older = packageCopy();
+  const newer = packageCopy((p) => {
+    for (const target of ['antigravity', 'codex']) {
+      editFile(p, `targets/${target}/adapter.md`, (text) => text + `\nNew ${target} rule.\n`);
+    }
+  });
+  for (const target of ['antigravity', 'codex']) {
+    assert.strictEqual(run(['-a', target, '-t', dir], { cliPath: older.cli }).status, 0);
+  }
+  const result = run(['-t', dir], { cliPath: newer.cli });
+  assert.strictEqual(result.status, 0, result.out);
+  assert.match(read(dir, 'AGENTS.md'), /New codex rule/);
+  assert.match(read(dir, '.agents/AGENTS.md'), /New antigravity rule/);
+});
+
+test('Codex preserves a UTF-8 BOM when rewriting its managed rules', () => {
+  const dir = freshDir();
+  const args = ['-a', 'codex', '-t', dir];
+  const result = run(args);
+  assert.strictEqual(result.status, 0, result.out);
+  const installed = read(dir, 'AGENTS.md');
+  editFile(dir, 'AGENTS.md', (text) => '\uFEFF' + text.replace('OpenAI Codex Adapter', 'Local edit'));
+  const upgrade = run([...args, '--force']);
+  assert.strictEqual(upgrade.status, 0, upgrade.out);
+  assert.strictEqual(read(dir, 'AGENTS.md'), '\uFEFF' + installed);
+});
+
+test('Codex refuses damaged markers during force and preserves the document', () => {
+  const dir = freshDir();
+  const args = ['-a', 'codex', '-t', dir];
+  fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# Project instructions\n');
+  assert.strictEqual(run(args).status, 0);
+  const installed = read(dir, 'AGENTS.md');
+  const end = '<!-- ai-standards:codex:end -->';
+  const skill = '.agents/' + SKILL;
+  fs.writeFileSync(path.join(dir, skill), 'Local skill edit.\n');
+  for (const document of [installed.replace(end, ''), installed + end + '\n']) {
+    const damaged = document + '\nProject footer.\n';
+    fs.writeFileSync(path.join(dir, 'AGENTS.md'), damaged);
+    const { status, out } = run([...args, '--force']);
+    assert.strictEqual(status, 1, out);
+    assert.match(out, /Invalid Codex rules markers/);
+    assert.strictEqual(read(dir, 'AGENTS.md'), damaged);
+    assert.strictEqual(read(dir, skill), 'Local skill edit.\n');
+  }
+});
+
+test('plain sync retries a partial Codex setup and still detects Antigravity-only installs', () => {
+  const dir = freshDir();
+  const manifest = '.ai-standards-manifest.json';
+  fs.mkdirSync(path.join(dir, manifest));
+  assert.strictEqual(run(['-a', 'codex', '-t', dir]).status, 1);
+  assert.ok(exists(dir, '.agents/.ai-standards-manifest.json'));
+  fs.rmdirSync(path.join(dir, manifest));
+  const retry = run(['-t', dir]);
+  assert.strictEqual(retry.status, 0, retry.out);
+  assert.match(read(dir, 'AGENTS.md'), /OpenAI Codex Adapter/);
+  assert.strictEqual(JSON.parse(read(dir, manifest)).target, 'codex');
+  assert.ok(!exists(dir, '.agents/AGENTS.md'));
+
+  const antigravity = freshDir();
+  assert.strictEqual(run(['-a', 'antigravity', '-t', antigravity]).status, 0);
+  assert.match(run(['-t', antigravity]).out, /Detected an existing Antigravity install/);
+  assert.ok(!exists(antigravity, 'AGENTS.md'));
+});
+
+test('Codex migrates earlier unmarked rules with appended notes', () => {
+  const dir = freshDir();
+  const oldRules = lf(read(repoDir, 'AGENTS.md')).trimEnd() + '\n\n'
+    + lf(read(repoDir, 'targets/codex/adapter.md')).trimEnd() + '\n';
+  const notes = '\r\n## Project notes\r\nThese stay outside the managed section.\r\n';
+  fs.writeFileSync(path.join(dir, 'AGENTS.md'), '\uFEFF' + oldRules.replaceAll('\n', '\r\n') + notes);
+  fs.mkdirSync(path.join(dir, '.ai-standards-base'));
+  fs.writeFileSync(path.join(dir, '.ai-standards-base/AGENTS.md'), oldRules);
+  fs.writeFileSync(path.join(dir, '.ai-standards-manifest.json'), JSON.stringify({
+    manifestVersion: 2, files: { 'AGENTS.md': sha(lf(oldRules)) }, rules: 'AGENTS.md'
+  }));
+  const result = run(['-t', dir]);
+  assert.strictEqual(result.status, 0, result.out);
+  const migrated = read(dir, 'AGENTS.md');
+  assert.ok(migrated.startsWith('\uFEFF<!-- ai-standards:codex:start -->\n'));
+  assert.ok(migrated.endsWith('<!-- ai-standards:codex:end -->\n' + notes));
+  assert.ok(!exists(dir, 'AGENTS.md.ai-standards-new'));
+  assert.strictEqual(run(['-t', dir]).status, 0);
+  assert.strictEqual(read(dir, 'AGENTS.md'), migrated);
+});
+
+test('Codex does not claim rules or skills from releases without its adapter', async () => {
+  const { default: codex } = await import('../bin/targets/codex.js');
+  const { fsSource } = await import('../bin/targets/shared.js');
+  const prior = packageCopy((p) => fs.unlinkSync(path.join(p, 'targets/codex/adapter.md')));
+  assert.strictEqual(codex.managed(fsSource(prior.dir)), null);
 });
 
 test('agent files have required frontmatter and read-only roles lack write tools', () => {
@@ -537,6 +710,145 @@ test('--help documents --global', () => {
   for (const s of ['-g, --global', '~/.gemini/config/skills.json', '~/.claude/rules/ai-standards.md', 'override same-named project skills']) {
     assert.ok(out.includes(s), `help missing "${s}"`);
   }
+});
+
+test('web guidance preference persists for plain sync and preserves installed local edits', () => {
+  const dir = freshDir();
+  const configFile = path.join(dir, '.ai-standards.json');
+  const webSkill = '.claude/skills/design-review/SKILL.md';
+  const plain = ['--target', dir];
+  const setup = ['--agent', 'claude', '--target', dir];
+  assert.strictEqual(run([...setup, '--skip-web-guidance']).status, 0);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(configFile, 'utf8')), { agents: ['claude'], skipWebGuidance: true });
+  assert.strictEqual(run(plain, { env: { npm_lifecycle_event: 'postinstall' } }).status, 0);
+  assert.ok(!exists(dir, webSkill) && exists(dir, '.claude/skills/plan-review/SKILL.md'));
+  fs.writeFileSync(configFile, JSON.stringify({ agents: ['claude'], skipWebGuidance: false, localSetting: 'keep' }));
+  assert.strictEqual(run(plain).status, 0);
+  fs.appendFileSync(path.join(dir, webSkill), '\nLocal design rule\n');
+  const edited = read(dir, webSkill);
+  assert.strictEqual(run([...setup, '--skip-web-guidance']).status, 0);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(configFile, 'utf8')), { agents: ['claude'], skipWebGuidance: true, localSetting: 'keep' });
+  assert.strictEqual(read(dir, webSkill), edited);
+  assert.ok(!exists(dir, webSkill + '.ai-standards-new'));
+});
+
+const node24 = 'data:text/javascript,' + encodeURIComponent("Object.defineProperty(process.versions, 'node', { value: '24.0.0' })");
+const simulatedNode22 = 'data:text/javascript,' + encodeURIComponent("Object.defineProperty(process.versions, 'node', { value: '22.0.0' })");
+// Builds a package tarball fixture; fields override the default manifest, entry=null omits the bin file.
+function makeTarball(dir, file, { manifest = {}, entry = 'dist/mcp.js' } = {}) {
+  const source = freshDir();
+  fs.mkdirSync(path.join(source, 'package/dist'), { recursive: true });
+  fs.writeFileSync(path.join(source, 'package/package.json'), JSON.stringify({
+    name: '@acme/demo-tools', version: '1.0.0', bin: { 'demo-tools-mcp': './dist/mcp.js' }, exports: { './package.json': './package.json' }, ...manifest
+  }));
+  if (entry) fs.writeFileSync(path.join(source, 'package/dist/mcp.js'), 'export {};');
+  const archive = spawnSync('tar', ['-czf', path.join(dir, file), '-C', source, 'package'], { encoding: 'utf8' });
+  assert.strictEqual(archive.status, 0, archive.error?.message ?? archive.stderr);
+}
+
+test('--pack <name>=<tarball> requires explicit Claude project setup and a local artifact', () => {
+  const dir = freshDir();
+  const command = ['--target', dir, '--pack', 'demo=missing.tgz'];
+  assert.match(run([...command, '--agent', 'codex']).out, /explicit Claude Code project setup/);
+  fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+  const missing = run([...command, '--agent', 'claude']);
+  assert.strictEqual(missing.status, 1);
+  assert.match(missing.out, /requires a \.tgz file/);
+  assert.ok(!exists(dir, '.mcp.json') && !exists(dir, '.claude'));
+});
+
+test('--pack rejects incomplete tarballs and older Node before project writes', () => {
+  for (const { manifest, entry, nodeArgs, error } of [
+    { manifest: { bin: { other: './dist/mcp.js' } }, error: /bin entry ending in "-mcp"/ },
+    { entry: null, error: /Cannot inspect package\/dist\/mcp\.js/ },
+    { manifest: { engines: { node: '>=24' } }, nodeArgs: ['--import', simulatedNode22], error: /requires Node\.js 24 or later/ }
+  ]) {
+    const dir = freshDir();
+    makeTarball(dir, 'candidate.tgz', { manifest, entry });
+    const before = { 'package.json': '{"name":"fixture","version":"1.0.0"}\n', 'package-lock.json': '{"lockfileVersion":3}\n', '.mcp.json': '{"mcpServers":{}}\n' };
+    for (const [file, content] of Object.entries(before)) fs.writeFileSync(path.join(dir, file), content);
+    const rejected = run(['--agent', 'claude', '--target', dir, '--pack', 'demo=candidate.tgz', '--skip-web-guidance'], { nodeArgs });
+    assert.strictEqual(rejected.status, 1);
+    assert.match(rejected.out, error);
+    for (const [file, content] of Object.entries(before)) assert.strictEqual(read(dir, file), content);
+    for (const file of ['node_modules', '.ai-standards.json', '.claude']) assert.ok(!exists(dir, file));
+  }
+});
+
+test('--pack registers an entry hoisted to the npm workspace root', () => {
+  const root = freshDir();
+  const dir = path.join(root, 'apps', 'site');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'review-workspace', private: true, workspaces: ['apps/*'] }));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'test-site', version: '1.0.0' }));
+  makeTarball(dir, 'demo.tgz');
+  const result = run(['-a', 'claude', '-t', dir, '--pack', 'demo=demo.tgz'], {
+    nodeArgs: ['--import', node24],
+    env: { npm_config_cache: path.join(root, '.npm-cache'), npm_config_install_strategy: 'hoisted', npm_config_offline: 'true' }
+  });
+  assert.strictEqual(result.status, 0, result.out);
+  const server = JSON.parse(read(dir, '.mcp.json')).mcpServers['demo-tools'];
+  assert.deepStrictEqual(server, { command: 'node', args: ['../../node_modules/@acme/demo-tools/dist/mcp.js'] });
+  assert.ok(exists(dir, server.args[0]));
+  assert.ok(exists(root, 'package-lock.json'));
+});
+
+test('Pi installs skills only: project .pi/skills and global .pi/agent/skills', () => {
+  const dir = freshDir();
+  const project = run(['--agent', 'pi', '--target', dir]);
+  assert.strictEqual(project.status, 0, project.out);
+  assert.ok(exists(dir, '.pi/skills/plan-review/SKILL.md'));
+  assert.ok(!exists(dir, 'AGENTS.md') && !exists(dir, '.pi/AGENTS.md') && !exists(dir, '.pi/rules'), 'no rules file is written');
+  assert.ok(JSON.parse(read(dir, '.pi/.ai-standards-manifest.json')).skills.includes('plan-review'));
+  const base = freshDir();
+  const global = run(['--agent', 'pi', '--global', '--target', base]);
+  assert.strictEqual(global.status, 0, global.out);
+  assert.ok(exists(base, '.pi/agent/skills/plan-review/SKILL.md'));
+  assert.ok(!exists(base, '.pi/agent/AGENTS.md'));
+});
+
+test('--pack standards matches the default sync, including the global install', () => {
+  const base = freshDir();
+  const result = run(['--agent', 'claude', '--global', '--pack', 'standards', '--target', base]);
+  assert.strictEqual(result.status, 0, result.out);
+  assert.ok(exists(base, '.claude/skills/plan-review/SKILL.md'));
+  assert.ok(exists(base, '.claude/rules/ai-standards.md'));
+});
+
+test('--pack validates names and tarball arguments before writing', () => {
+  const dir = freshDir();
+  const base = ['--agent', 'claude', '--target', dir];
+  fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+  for (const [pack, error] of [
+    ['Bad_Name=a.tgz', /Invalid pack name "Bad_Name"/],
+    ['standards=a.tgz', /standards pack takes no tarball/],
+    ['demo', /--pack demo needs a tarball: --pack demo=<file\.tgz>/],
+    ['demo=missing.tgz', /--pack demo requires a \.tgz file/],
+    ['constructor=missing.tgz', /--pack constructor requires a \.tgz file/]
+  ]) {
+    const result = run([...base, '--pack', pack]);
+    assert.strictEqual(result.status, 1, pack);
+    assert.match(result.out, error);
+  }
+  assert.ok(!exists(dir, '.mcp.json') && !exists(dir, '.claude') && !exists(dir, '.ai-standards.json'));
+  const global = run(['--agent', 'claude', '--global', '--target', dir, '--pack', 'demo=h.tgz']);
+  assert.match(global.out, /explicit Claude Code project setup/);
+});
+
+test('--pack <name>=<tarball> registers the package MCP server and keeps other entries', () => {
+  const root = freshDir();
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'pack-site', version: '1.0.0' }));
+  fs.writeFileSync(path.join(root, '.mcp.json'), JSON.stringify({ mcpServers: { other: { command: 'x' } } }));
+  makeTarball(root, 'demo.tgz');
+  const result = run(['-a', 'claude', '-t', root, '--pack', 'demo=demo.tgz', '--skip-web-guidance'], {
+    nodeArgs: ['--import', node24],
+    env: { npm_config_cache: path.join(root, '.npm-cache'), npm_config_offline: 'true' }
+  });
+  assert.strictEqual(result.status, 0, result.out);
+  const servers = JSON.parse(read(root, '.mcp.json')).mcpServers;
+  assert.deepStrictEqual(servers['demo-tools'], { command: 'node', args: ['node_modules/@acme/demo-tools/dist/mcp.js'] });
+  assert.deepStrictEqual(servers.other, { command: 'x' });
+  assert.ok(exists(root, servers['demo-tools'].args[0]));
 });
 
 let failed = 0;
