@@ -80,5 +80,14 @@ Each call appends metadata only (time, model, latency, tokens, cost; never state
 ## Privacy
 The state you send goes to OpenRouter and the model's provider. Never include `.env` files, API keys, tokens, credentials, or customer personal data. Send excerpts, not whole repos, unless the user has said that project is fine to send. `audit.mjs` skips `.env*`, databases, lockfiles, `node_modules`, `dist`, and `.git`.
 
-## Reporting
-Report the models, a brief description of the evidence, each required vote, any disagreement, and the cost.
+## User-facing reporting
+
+Use a transparent sequence whenever you run a decision-model query:
+
+1. **Before the call, show the user your initial read.** Give a concise provisional conclusion, the main evidence behind it, and any important uncertainty. This is a short summary of your current assessment, not private chain-of-thought.
+2. **Show the query framing before sending it.** State the exact question(s), or a faithful gist, and briefly describe the evidence, options, criteria, and constraints included. Name the required models that will receive it. If the query includes your initial read, say so explicitly.
+3. **Send a neutral query.** Ask about the decision using the relevant criteria and plausible alternatives; do not frame the prompt as a request to endorse your initial read. Keep your preliminary conclusion out of the model prompt unless the task is specifically to evaluate that conclusion. If you include it for critique, disclose that and ask models to test it against the evidence and alternatives.
+4. **After the call, report each required model's answer and probability or confidence, plus the returned choice or score where relevant.** Label the panel result as agreement, disagreement, or inconclusive, including unavailable or invalid required responses. Report advisory models separately.
+5. **Explain the effect on your conclusion.** Say whether the panel confirmed, changed, or left your initial read unresolved, and report the cost. Do not present repeated votes from one model as independent agreement.
+
+Keep evidence summaries faithful to what was sent. If privacy rules require redaction, say that sensitive details were omitted without exposing them.
