@@ -41,6 +41,18 @@ This repository contains the centralized source of truth (SSOT) for personal AI 
 
 ---
 
+## Helpful Skills
+
+Project skills worth borrowing. They are not part of this package, so `ai-standards-sync` does not install them.
+
+- **Game Design** (party and board games on a shared TV plus phones; in the private `higherkey/bgh-2` repo under `.claude/skills/`):
+  - `invent-a-game/`: New game ideas, themes, twists and mechanics, written as playable rules.
+  - `design-a-game/`: A one-page brief before any code: loop, hard choice, TV and phone roles, numbers to tune, and what would make us drop it.
+  - `review-a-game-design/`: Critique against the game's intent, with evidence, ranked problems, one fix each and a verdict.
+  - `playtest-a-game/`: Plan or read a test session: the question, bots or people, pass lines set in advance, and a keep, change or drop call.
+
+---
+
 ## 1. Setup in Projects You Own/Lead
 
 ### Option A: NPM Package via GitHub Packages (Recommended for Node Projects)
